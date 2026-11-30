@@ -1505,6 +1505,25 @@
       "publicKey": "0vhJ/lyWfViSATLvtFKhocq+bYoyUJuz58EsQvq5LXc=",
       "versions": [
         {
+          "version": "0.1.8",
+          "targetAbi": "1.1",
+          "minServerVersion": "0.1.0",
+          "maxServerVersion": "1.0.0",
+          "sourceUrl": "https://github.com/maelmoreau21/Aether-Plugins/releases/download/tmdb-v0.1.8-beta/tmdb-0.1.8.package.json",
+          "checksum": "3ab5fc80de09804ddf5a653884269ad1af149e439ffe5c964d9646801502a0bc",
+          "timestamp": "2026-11-30T21:51:27Z",
+          "changelog": "- fix(tmdb): declare targetAbi 1.1 for the 296 KiB module\n- perf(tmdb): deserialize typed responses instead of generic JSON values",
+          "permissions": [
+            "metadata.read",
+            "metadata.write",
+            "images"
+          ],
+          "httpHosts": [
+            "api.themoviedb.org",
+            "image.tmdb.org"
+          ]
+        },
+        {
           "version": "0.1.7",
           "targetAbi": "1.0",
           "minServerVersion": "0.1.0",
