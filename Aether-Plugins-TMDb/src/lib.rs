@@ -401,7 +401,8 @@ impl MetadataProviderPlugin for TmdbPlugin {
             description: "Fournisseur officiel TMDb pour films et séries (métadonnées complètes, casting, affiches et notes)".into(),
             author: "Aether Team".into(),
             license: "MIT OR Apache-2.0".into(),
-            target_abi: "1.0".into(),
+            // Typed responses pushed the module past the 256 KiB limit of ABI 1.0 hosts.
+            target_abi: "1.1".into(),
             min_server_version: Some("0.1.0".into()),
             max_server_version: Some("1.0.0".into()),
             checksum: Some("f1a8c886111a8c9e504c55dfaa07a82fb89510b659cbe3544fdbb14243685e1b".into()),
