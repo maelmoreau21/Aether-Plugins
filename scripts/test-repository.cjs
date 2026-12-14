@@ -24,6 +24,10 @@ for (const [publisher, file] of [['maelmoreau21', 'publisher-public.txt'], ['pos
   if (fs.existsSync(path.join(root, file))) keys.set(publisher, c.readPublicKey(path.join(root, file)));
 }
 
+const mlDsaKeys = new Map();
+const mlDsaFile = path.join(root, 'publisher-mldsa-public.txt');
+if (fs.existsSync(mlDsaFile)) mlDsaKeys.set('maelmoreau21', c.readPublicKey(mlDsaFile));
+
 function immutable(sourceUrl) {
   const url = new URL(sourceUrl);
   const release = url.origin === 'https://github.com' &&
@@ -41,7 +45,7 @@ function verifyPackage(bytes, plugin, entry, where) {
   const pkg = JSON.parse(bytes);
   const publisherId = entry.publisherId || plugin.publisherId;
   const publicKey = entry.publicKey || plugin.publicKey;
-  c.validatePackage(pkg, publicKey);
+  c.validatePackage(pkg, publicKey, { mlDsaPublicKey: entry.mlDsaPublicKey || plugin.mlDsaPublicKey });
   assert.equal(pkg.manifest.id, plugin.id, `${where}: package id`);
   assert.equal(pkg.manifest.version, entry.version, `${where}: package version`);
   assert.equal(pkg.publisherId, publisherId, `${where}: publisher`);
@@ -63,6 +67,8 @@ async function main() {
       const publisherId = entry.publisherId || plugin.publisherId;
       const publicKey = entry.publicKey || plugin.publicKey;
       if (keys.has(publisherId)) assert.equal(publicKey, keys.get(publisherId), `${where}: unexpected public key for ${publisherId}`);
+      const mlDsaPublicKey = entry.mlDsaPublicKey || plugin.mlDsaPublicKey;
+      if (mlDsaPublicKey && mlDsaKeys.has(publisherId)) assert.equal(mlDsaPublicKey, mlDsaKeys.get(publisherId), `${where}: unexpected ML-DSA key for ${publisherId}`);
       assert(immutable(entry.sourceUrl), `${where}: sourceUrl must be a release asset or a commit-pinned file: ${entry.sourceUrl}`);
       const name = decodeURIComponent(path.posix.basename(new URL(entry.sourceUrl).pathname));
       let bytes;
@@ -88,7 +94,7 @@ async function main() {
   for (const name of [...local].filter(name => name.endsWith('.package.json') && !referenced.has(name))) {
     const pkg = JSON.parse(fs.readFileSync(path.join(packages, name)));
     assert(keys.has(pkg.publisherId), `${name}: unknown publisher ${pkg.publisherId}`);
-    c.validatePackage(pkg, keys.get(pkg.publisherId));
+    c.validatePackage(pkg, keys.get(pkg.publisherId), { mlDsaPublicKey: mlDsaKeys.get(pkg.publisherId) });
     console.log(`${name}: unlisted legacy package, signature valid`);
   }
   console.log(`Catalogue valide : ${catalogue.plugins.length} extensions, ${total} versions, ` +

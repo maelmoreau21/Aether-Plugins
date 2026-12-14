@@ -157,6 +157,9 @@ jobs:
         if: steps.plan.outputs.listed != 'true'
         env:
           ED25519_PRIVATE_KEY: ${{ secrets.ED25519_PRIVATE_KEY }}
+          # Optional: when set, packages are signed hybrid (Ed25519 + ML-DSA-65),
+          # which only Cores that understand hybrid packages can install.
+          ML_DSA_PRIVATE_KEY: ${{ secrets.ML_DSA_PRIVATE_KEY }}
           ASSET: ${{ steps.plan.outputs.asset }}
           PUBLISHER: ${{ steps.plan.outputs.publisher }}
           PUBLIC_KEY_FILE: ${{ steps.plan.outputs.public_key_file }}
@@ -164,9 +167,14 @@ jobs:
           set -euo pipefail
           umask 077
           printf '%s' "$ED25519_PRIVATE_KEY" | base64 -d > "$RUNNER_TEMP/signing.pk8"
+          HYBRID=()
+          if [ -n "$ML_DSA_PRIVATE_KEY" ]; then
+            printf '%s' "$ML_DSA_PRIVATE_KEY" | base64 -d > "$RUNNER_TEMP/signing-mldsa.pk8"
+            HYBRID=("$RUNNER_TEMP/signing-mldsa.pk8" repository/publisher-mldsa-public.txt)
+          fi
           node scripts/sign-package.cjs "$RUNNER_TEMP/manifest.json" "$WASM" \
-            "$RUNNER_TEMP/signing.pk8" "$PUBLISHER" "$PUBLIC_KEY_FILE" "$RUNNER_TEMP/$ASSET"
-          rm -f "$RUNNER_TEMP/signing.pk8"
+            "$RUNNER_TEMP/signing.pk8" "$PUBLISHER" "$PUBLIC_KEY_FILE" "$RUNNER_TEMP/$ASSET" "${HYBRID[@]}"
+          rm -f "$RUNNER_TEMP/signing.pk8" "$RUNNER_TEMP/signing-mldsa.pk8"
 
       - name: Release notes
         if: steps.plan.outputs.listed != 'true'
@@ -229,6 +237,10 @@ jobs:
           if [ -f "$DIR/assets/banner.svg" ]; then
             IMAGE=(--image-url "https://raw.githubusercontent.com/${{ github.repository }}/$CATALOGUE_BRANCH/$DIR/assets/banner.svg")
           fi
+          ML_DSA=()
+          if [ -f repository/publisher-mldsa-public.txt ]; then
+            ML_DSA=(--ml-dsa-public-key repository/publisher-mldsa-public.txt)
+          fi
           WORKTREE="$RUNNER_TEMP/catalogue"
           git fetch origin "$CATALOGUE_BRANCH"
           git worktree add --detach "$WORKTREE" "origin/$CATALOGUE_BRANCH"
@@ -241,7 +253,7 @@ jobs:
               --manifest "$WORKTREE/repository/manifest.json" \
               --package "$RUNNER_TEMP/$ASSET" --asset "$RUNNER_TEMP/$ASSET" \
               --source-url "$SOURCE_URL" --public-key "$PUBLIC_KEY_FILE" \
-              --changelog-file "$RUNNER_TEMP/changelog.md" "${IMAGE[@]}"
+              --changelog-file "$RUNNER_TEMP/changelog.md" "${IMAGE[@]}" "${ML_DSA[@]}"
             node scripts/test-repository.cjs "$WORKTREE/repository"
             if git -C "$WORKTREE" diff --quiet; then
               echo "Catalogue already lists $ID $VERSION."
@@ -259,4 +271,4 @@ jobs:
 
       - name: Remove the signing key
         if: always()
-        run: rm -f "$RUNNER_TEMP/signing.pk8"
+        run: rm -f "$RUNNER_TEMP/signing.pk8" "$RUNNER_TEMP/signing-mldsa.pk8"

@@ -5,7 +5,7 @@
 //   node scripts/add-catalogue-version.cjs --package PKG.package.json --asset ASSET \
 //     --source-url URL --public-key repository/publisher-public.txt \
 //     [--manifest repository/manifest.json] [--changelog TEXT | --changelog-file FILE] \
-//     [--timestamp ISO-8601] [--image-url URL]
+//     [--timestamp ISO-8601] [--image-url URL] [--ml-dsa-public-key repository/publisher-mldsa-public.txt]
 //
 // --asset is the exact file uploaded to the release (the package JSON or a zip that
 // contains it); its SHA-256 becomes the catalogue checksum.
@@ -30,12 +30,13 @@ function main() {
   const manifestFile = o.manifest || path.join(c.root, 'repository', 'manifest.json');
   const pkg = JSON.parse(fs.readFileSync(o.package, 'utf8'));
   const publicKey = c.readPublicKey(o['public-key']);
-  c.validatePackage(pkg, publicKey);
+  const mlDsaPublicKey = o['ml-dsa-public-key'] && c.readPublicKey(o['ml-dsa-public-key']);
+  c.validatePackage(pkg, publicKey, { mlDsaPublicKey });
   const asset = fs.readFileSync(o.asset || o.package);
   const changelog = o['changelog-file'] ? fs.readFileSync(o['changelog-file'], 'utf8').trim() : o.changelog?.trim();
   const catalogue = fs.existsSync(manifestFile) ? c.readCatalogue(manifestFile) : { apiVersion: c.API_VERSION, plugins: [] };
   const changed = c.addVersion(catalogue, {
-    pkg, publicKey, sourceUrl: o['source-url'], checksum: c.sha256(asset),
+    pkg, publicKey, mlDsaPublicKey, sourceUrl: o['source-url'], checksum: c.sha256(asset),
     timestamp: o.timestamp || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
     changelog: changelog || undefined, imageUrl: o['image-url'],
   });
