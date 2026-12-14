@@ -63,6 +63,41 @@ test('a package signed here verifies with the repository rules', () => {
   }
 });
 
+const mlDsaSupported = (() => {
+  try { crypto.generateKeyPairSync('ml-dsa-65'); return true; } catch { return false; }
+})();
+
+test('hybrid packages need both signatures and keep older versions classical', { skip: !mlDsaSupported && 'needs Node 24.7+' }, () => {
+  const { der, publicKey } = ringKey();
+  const privateKey = c.privateKeyObject(der);
+  const mlDsaKey = crypto.generateKeyPairSync('ml-dsa-65').privateKey;
+  const mlDsaPublicKey = c.rawMlDsaPublicKey(mlDsaKey);
+  const older = sign({ manifest: manifest('1.0.0'), wasm, privateKey, publisherId: 'tests' });
+  const pkg = sign({ manifest: manifest('1.1.0'), wasm, privateKey, publisherId: 'tests', mlDsaKey });
+  c.validatePackage(pkg, publicKey, { mlDsaPublicKey });
+  c.validatePackage(older, publicKey, { mlDsaPublicKey });
+  assert.throws(() => c.validatePackage(pkg, publicKey), /without an ML-DSA public key/);
+  const other = c.rawMlDsaPublicKey(crypto.generateKeyPairSync('ml-dsa-65').privateKey);
+  assert.throws(() => c.validatePackage(pkg, publicKey, { mlDsaPublicKey: other }), /invalid ML-DSA signature/);
+  const catalogue = { apiVersion: 2, plugins: [] };
+  for (const added of [older, pkg]) {
+    c.addVersion(catalogue, { pkg: added, publicKey, mlDsaPublicKey, checksum: 'a'.repeat(64),
+      sourceUrl: c.releaseUrl('fixture', `fixture-${added.manifest.version}.package.json`), timestamp: '2026-12-14T00:00:00Z' });
+  }
+  assert.equal(catalogue.plugins[0].mlDsaPublicKey, mlDsaPublicKey);
+  assert.equal(c.validateCatalogue(catalogue), 2);
+  const pack = process.env.AETHER_EXTENSION_PACK;
+  if (pack) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aether-sign-'));
+    try {
+      const hybrid = Buffer.concat([Buffer.from(publicKey, 'base64'), Buffer.from(mlDsaPublicKey, 'base64')]);
+      fs.writeFileSync(path.join(dir, 'p.json'), JSON.stringify(pkg));
+      fs.writeFileSync(path.join(dir, 'key.txt'), hybrid.toString('base64'));
+      assert.match(execFileSync(pack, ['verify', path.join(dir, 'p.json'), path.join(dir, 'key.txt')], { encoding: 'utf8' }), /is valid/);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
 test('appending versions keeps history, is idempotent and refuses replacement', () => {
   const first = ringKey(), second = ringKey();
   const catalogue = { apiVersion: 2, plugins: [] };

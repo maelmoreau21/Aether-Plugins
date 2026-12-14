@@ -3,7 +3,8 @@
 // The catalogue lists every plugin once with all of its published versions, newest
 // first, in the style of a Jellyfin plugin repository. Each version points at an
 // immutable GitHub release asset (`sourceUrl`) and its SHA-256 (`checksum`). Trust
-// still comes only from the Ed25519 signature inside the package.
+// still comes only from the signatures inside the package: Ed25519, joined by
+// ML-DSA-65 in hybrid packages (post-quantum).
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
@@ -89,6 +90,25 @@ function canonicalManifest(manifest) {
   return out;
 }
 
+const ML_DSA_KEY = 1952; // Raw ML-DSA-65 public key (FIPS 204).
+
+function mlDsaPublicKeyObject(publicKey) {
+  const raw = Buffer.from(publicKey, 'base64');
+  if (raw.length !== ML_DSA_KEY) throw new Error(`ML-DSA-65 public key must be ${ML_DSA_KEY} bytes (base64)`);
+  const spki = Buffer.from('308207b2300b0609608648016503040312038207a100', 'hex');
+  return crypto.createPublicKey({ key: Buffer.concat([spki, raw]), format: 'der', type: 'spki' });
+}
+
+/** ML-DSA-65 private key from the PKCS#8 file of `media-extension-pack keygen-pq` (Node 24.7+). */
+function mlDsaPrivateKeyObject(der) {
+  const key = crypto.createPrivateKey({ key: der, format: 'der', type: 'pkcs8' });
+  if (key.asymmetricKeyType !== 'ml-dsa-65') throw new Error('Unsupported private key: expected an ML-DSA-65 PKCS#8 key');
+  return key;
+}
+
+const rawMlDsaPublicKey = privateKey =>
+  crypto.createPublicKey(privateKey).export({ format: 'der', type: 'spki' }).subarray(-ML_DSA_KEY).toString('base64');
+
 const signingBytes = (manifest, publisherId, digest) =>
   Buffer.from(JSON.stringify(['media-extension-package-v1', canonicalManifest(manifest), publisherId, digest]));
 
@@ -118,8 +138,8 @@ function rawPublicKey(privateKey) {
 }
 
 /** Same checks as Core `validate_package` that can be made without a Wasm engine. */
-function validatePackage(pkg, publicKey, { strictText = false } = {}) {
-  strict(pkg, ['manifest', 'publisherId', 'wasm', 'sha256', 'signature'], 'package');
+function validatePackage(pkg, publicKey, { strictText = false, mlDsaPublicKey } = {}) {
+  strict(pkg, ['manifest', 'publisherId', 'wasm', 'sha256', 'signature', 'mlDsaSignature'], 'package');
   const m = pkg.manifest;
   const problems = [];
   if (m.apiVersion !== 1) problems.push('apiVersion must be 1');
@@ -141,6 +161,12 @@ function validatePackage(pkg, publicKey, { strictText = false } = {}) {
   if (m.checksum && m.checksum !== pkg.sha256) problems.push('manifest checksum differs from Wasm SHA-256');
   if (!crypto.verify(null, signingBytes(m, pkg.publisherId, pkg.sha256), publicKeyObject(publicKey), Buffer.from(pkg.signature, 'base64'))) {
     problems.push('invalid Ed25519 signature');
+  }
+  if (pkg.mlDsaSignature !== undefined) {
+    if (!mlDsaPublicKey) problems.push('hybrid package without an ML-DSA public key');
+    else if (!crypto.verify(null, signingBytes(m, pkg.publisherId, pkg.sha256), mlDsaPublicKeyObject(mlDsaPublicKey), Buffer.from(pkg.mlDsaSignature, 'base64'))) {
+      problems.push('invalid ML-DSA signature');
+    }
   }
   // `Ǹ` is how a UTF-8 `é` read as CP437/CP1252 was saved by a legacy Discogs package;
   // that signed history stays installable, but new packages must be clean.
@@ -195,6 +221,11 @@ function validateCatalogue(catalogue) {
       const publicKey = entry.publicKey || plugin.publicKey;
       if (!IDENTIFIER.test(publisherId || '')) throw new Error(`${id}: missing publisherId`);
       publicKeyObject(publicKey);
+      // Length only: validating a catalogue must not require ML-DSA support.
+      const mlDsaPublicKey = entry.mlDsaPublicKey || plugin.mlDsaPublicKey;
+      if (mlDsaPublicKey && Buffer.from(mlDsaPublicKey, 'base64').length !== ML_DSA_KEY) {
+        throw new Error(`${id}: invalid mlDsaPublicKey`);
+      }
       if (entry.timestamp && Number.isNaN(Date.parse(entry.timestamp))) throw new Error(`${id}: invalid timestamp`);
       if ((entry.changelog || '').length > 8192) throw new Error(`${id}: changelog too long`);
     }
@@ -216,9 +247,9 @@ function writeCatalogue(file, catalogue) {
   fs.renameSync(temporary, file);
 }
 
-const ORDER = ['id', 'name', 'description', 'overview', 'owner', 'category', 'imageUrl', 'publisherId', 'publicKey', 'versions'];
+const ORDER = ['id', 'name', 'description', 'overview', 'owner', 'category', 'imageUrl', 'publisherId', 'publicKey', 'mlDsaPublicKey', 'versions'];
 const VERSION_ORDER = ['version', 'targetAbi', 'minServerVersion', 'maxServerVersion', 'sourceUrl', 'checksum',
-  'timestamp', 'changelog', 'permissions', 'httpHosts', 'publisherId', 'publicKey'];
+  'timestamp', 'changelog', 'permissions', 'httpHosts', 'publisherId', 'publicKey', 'mlDsaPublicKey'];
 const ordered = (object, keys) => Object.fromEntries(keys.filter(key => object[key] != null &&
   !(Array.isArray(object[key]) && !object[key].length && key !== 'versions')).map(key => [key, object[key]]));
 
@@ -228,7 +259,7 @@ const ordered = (object, keys) => Object.fromEntries(keys.filter(key => object[k
  * version is refused, because installed servers rely on immutable release assets.
  * Returns true when the catalogue changed.
  */
-function addVersion(catalogue, { pkg, publicKey, sourceUrl, checksum, timestamp, changelog, imageUrl, overview }) {
+function addVersion(catalogue, { pkg, publicKey, mlDsaPublicKey, sourceUrl, checksum, timestamp, changelog, imageUrl, overview }) {
   const m = pkg.manifest;
   let plugin = catalogue.plugins.find(entry => entry.id === m.id);
   const entry = ordered({
@@ -254,6 +285,17 @@ function addVersion(catalogue, { pkg, publicKey, sourceUrl, checksum, timestamp,
     for (const version of plugin.versions) {
       version.publisherId ??= plugin.publisherId;
       version.publicKey ??= plugin.publicKey;
+    }
+  }
+  // Declared once per plugin and ignored by older Cores; the Core only applies it
+  // to versions whose package carries an ML-DSA signature.
+  if (pkg.mlDsaSignature) {
+    if (!mlDsaPublicKey) throw new Error(`${m.id}@${m.version}: hybrid package without an ML-DSA public key`);
+    const rotated = plugin.mlDsaPublicKey && plugin.mlDsaPublicKey !== mlDsaPublicKey;
+    if (rotated && !newest) entry.mlDsaPublicKey = mlDsaPublicKey;
+    else {
+      if (rotated) for (const version of plugin.versions) version.mlDsaPublicKey ??= plugin.mlDsaPublicKey;
+      plugin.mlDsaPublicKey = mlDsaPublicKey;
     }
   }
   plugin.versions.push(entry);
@@ -294,6 +336,7 @@ const repairText = text => text && text.replace(/Ǹ/g, 'é');
 module.exports = {
   API_VERSION, MAX_MANIFEST, MAX_PACKAGE, OWNER_REPO, PERMISSIONS, compareVersions, sha256,
   canonicalManifest, signingBytes, publicKeyObject, privateKeyObject, rawPublicKey, validatePackage,
+  mlDsaPublicKeyObject, mlDsaPrivateKeyObject, rawMlDsaPublicKey,
   readCatalogue, validateCatalogue, writeCatalogue, serialize, addVersion, releaseUrl, readPublicKey, repairText,
   root: path.resolve(__dirname, '..'),
 };
