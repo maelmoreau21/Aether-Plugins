@@ -128,6 +128,29 @@ Configuration GitHub nécessaire (une fois) : secret `ED25519_PRIVATE_KEY`
 branche `main` doit autoriser le push de `github-actions[bot]` (ou définir la
 variable `CATALOGUE_BRANCH` vers une branche non protégée et y pointer Aether).
 
+### Signature hybride post-quantique (Ed25519 + ML-DSA-65)
+
+Un paquet hybride porte en plus `mlDsaSignature`. Seuls les Cores qui le
+comprennent savent l'installer : un Core plus ancien refuse le paquet et garde la
+version déjà installée. N'activez la signature hybride que quand vos utilisateurs
+ont un Core à jour, et indiquez ce minimum dans `minServerVersion`.
+
+```powershell
+# Une seule fois, à côté de la clé Ed25519 ; affiche la clé publique ML-DSA.
+media-extension-pack keygen-pq publisher-mldsa.pk8
+```
+
+1. Committez la clé publique affichée dans `repository/publisher-mldsa-public.txt`.
+2. Ajoutez le secret `ML_DSA_PRIVATE_KEY` (base64 de `publisher-mldsa.pk8`) à
+   l'environnement `production`. La publication suivante signe en hybride et
+   ajoute `mlDsaPublicKey` à l'extension dans le catalogue.
+
+La clé Ed25519 ne change pas : les Cores à jour passent l'extension installée sur
+les deux clés, sans perdre ses données, puis refusent les mises à jour signées
+Ed25519 seul (retour à une ancienne version compris). Pour faire confiance à la
+main à un éditeur hybride, `media-extension-pack public-key publisher.pk8
+publisher-mldsa.pk8` affiche la clé combinée.
+
 ### Installer une version précédente
 
 Aether → Extensions → Catalogue → l'extension : chaque version listée a un bouton
